@@ -1,0 +1,61 @@
+import type { ComposerDraftSnapshot, ComposerMention, ThreadChatMessageReference } from '@get-bb/plugin-sdk/app';
+
+export const provider = 'reply';
+export const icon = 'ArrowTurnBackward';
+
+// BB's outline retains the first 200 characters, with line breaks collapsed.
+// Keep the entire reference in that prefix so history needs no per-message fetch.
+// Pre-release drafts and messages used Russian labels. Read both formats.
+const header = /^@(?:Reply to|Ответ на) #(0|[1-9]\d{0,15}) · (You|Assistant|Вы|Ассистент): «([^»\r\n]{1,120})»/u;
+
+export interface Reply {
+  seq: number;
+  author: string;
+  preview: string;
+}
+
+export function parseReply(text: string): Reply | null {
+  const match = header.exec(text);
+  if (!match || !Number.isSafeInteger(Number(match[1]))) return null;
+  const author = match[2] === 'You' || match[2] === 'Вы' ? 'You' : 'Assistant';
+  return { seq: Number(match[1]), author, preview: match[3] };
+}
+
+export function replyMention(message: ThreadChatMessageReference, pluginId: string): ComposerMention {
+  const seq = message.experimental_messageSeq;
+  const author = message.role === 'user' ? 'You' : 'Assistant';
+  const body = message.role === 'user' ? message.text.replace(header, '') : message.text;
+  const source = body.trim() || message.experimental_attachments[0]?.name ||
+    (message.experimental_imageUrls.length ? 'Image' : 'Message without text');
+  const line = source.replace(/\s+/gu, ' ');
+  const excerpt = line.length > 120 ? line.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '') + '…' : line;
+  const preview = excerpt.replaceAll('«', '“').replaceAll('»', '”');
+  const label = `Reply to #${seq} · ${author}: «${preview}»`;
+  return {
+    kind: 'plugin', pluginId, provider, icon, id: `${message.threadId}#msg=${seq}`,
+    from: 0, to: label.length + 1, label,
+  };
+}
+
+export function draftReply(draft: ComposerDraftSnapshot, pluginId: string) {
+  const first = draft.mentions[0];
+  return first?.kind === 'plugin' && first.from === 0 && first.pluginId === pluginId &&
+    first.provider === provider ? first : null;
+}
+
+// Replace only our leading pill and its separator. The editor owns all other
+// text, mentions and uploads, including edits made after picking a target.
+export function withReply(draft: ComposerDraftSnapshot, pluginId: string, next?: ComposerMention) {
+  const previous = draftReply(draft, pluginId);
+  if (!previous && !next) return draft;
+  let end = previous?.to ?? 0;
+  if (previous && draft.text[end] === '\n') end++;
+  const prefix = next ? `@${next.label}\n` : '';
+  const delta = prefix.length - end;
+  const mentions = next ? [next] : [];
+  for (const item of draft.mentions) {
+    if (item === previous) continue;
+    mentions.push(delta ? { ...item, from: item.from + delta, to: item.to + delta } : item);
+  }
+  return { text: prefix + draft.text.slice(end), mentions };
+}

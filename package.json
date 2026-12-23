@@ -1,0 +1,57 @@
+{
+  "name": "bb-plugin-message-reply",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "chat",
+    "quotes",
+    "composer",
+    "markdown",
+    "message-links"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build"
+  },
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.329"
+  },
+  "bb": {
+    "name": "Message Reply",
+    "description": "Reply to an earlier message without losing your draft. Click the quote to jump back to the original.",
+    "branding": {
+      "icon": "ArrowTurnBackward"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "thread-content",
+    "screenshots": [
+      "./screenshots/composer.png",
+      "./screenshots/conversation.png"
+    ]
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.329",
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.5.0",
+    "hono": "^4.11.9",
+    "jsdom": "^29.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "remend": "1.3.1"
+  }
+}

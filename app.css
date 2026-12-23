@@ -1,0 +1,26 @@
+/* Keep bb's inline formatting, but let the surrounding line handle ellipsis. */
+.reply-markdown :is(p, blockquote, ul, ol, li, h1, h2, h3, h4, h5, h6) {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* The native pill remains visible in queues, editors without a banner and
+   clients without this plugin. Only fold it when its linked preview is present. */
+[data-promptbox-shell]:has([data-reply-draft])
+  > :is([data-follow-up-composer-anchor], [data-composer-box])
+  [data-promptbox-editor-content] p:first-child
+  > :is(:first-child, .ProseMirror-separator:first-child + span):has(> :is([data-prompt-mention-serialized-text^="@Reply to #"], [data-prompt-mention-serialized-text^="@Ответ на #"])) {
+  display: none;
+  /* ProseMirror may insert zero-width images on either side of an atomic pill. */
+  & + br:not(.ProseMirror-trailingBreak),
+  & + .ProseMirror-separator + br:not(.ProseMirror-trailingBreak) { display: none; }
+}
+
+[data-timeline-row-id] > div:has(> [data-bb-plugin] > [data-reply-sent]) + [data-message-column]
+  p:first-child > :is([data-prompt-mention-serialized-text^="@Reply to #"], [data-prompt-mention-serialized-text^="@Ответ на #"]):first-child {
+  display: none;
+  & + br { display: none; }
+}
