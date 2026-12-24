@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
-import { act, cleanup, fireEvent } from '@testing-library/react';
+import { act, cleanup, fireEvent, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import {
   createFakePluginHost, experimental_makeActionContext, experimental_scanPublicSdkOnly,
@@ -37,7 +37,12 @@ async function openComposer(initial = draft, submittingBlockedReason?: string) {
   const slot = renderSlot({ component() {
     composer = useComposer();
     data = registration?.experimental_useData?.({ threadId });
-    return Banner ? createElement(Banner) : null;
+    return createElement('div', { 'data-promptbox-shell': '' },
+      Banner && createElement(Banner),
+      createElement('div', { 'data-composer-box': '' },
+        createElement('form', { 'data-promptbox': '' },
+          createElement('div', { 'data-promptbox-editor-content': '' },
+            createElement('div', { contentEditable: true, role: 'textbox' })))));
   } }, {}, { pluginId, context: { threadId, projectId: 'p' }, composer: { ...initial, submittingBlockedReason } });
 
   function action(message = original, target: PluginComposerApi | null = composer) {
@@ -51,7 +56,7 @@ async function openComposer(initial = draft, submittingBlockedReason?: string) {
     expect(item?.disabled).not.toBe(true);
     await act(async () => item!.run({ invokedFrom: 'button', confirm() {} }));
   }
-  return { slot, composer, action, reply };
+  return { slot, composer, action, reply, editor: within(slot.container).getByRole('textbox') };
 }
 
 async function renderHistory(preview: string, id: 'sent' | 'plain' = 'sent', settings?: { showReplyDetails: boolean }) {
@@ -81,6 +86,89 @@ it('offers inline replies on user and assistant messages, replacing the target w
   fireEvent.click(slot.getByRole('button', { name: 'Cancel reply' }));
   expect(slot.queryByRole('link')).toBeNull();
   expect(composer.draft).toEqual(draft);
+});
+
+it.each(['Backspace', 'Delete'])('keeps the reply through the last edit, then cancels on a fresh %s', async key => {
+  const { editor, slot, composer, reply } = await openComposer({ text: 'x', mentions: [], attachments: [] });
+  await reply();
+  const prefix = composer.text.slice(0, -1);
+  expect(fireEvent.keyDown(editor, { key })).toBe(true);
+  await slot.behavior.setComposerText(prefix);
+  fireEvent.keyDown(editor, { key, repeat: true });
+  expect(slot.getByRole('link').getAttribute('href')).toBe('/threads/thr_example#msg=42');
+  expect(composer.text).toBe(prefix);
+  expect(fireEvent.keyDown(editor, { key })).toBe(false);
+  expect(slot.queryByRole('link')).toBeNull();
+  expect(composer.text).toBe('');
+  expect(composer.draft.mentions).toEqual([]);
+  expect(fireEvent.keyDown(editor, { key })).toBe(true);
+});
+
+it('keeps the reply when an editor deletes the entire selection including the hidden mention', async () => {
+  const { editor, composer, reply, slot } = await openComposer();
+  await reply();
+  const reference = composer.draft.mentions[0];
+  fireEvent.keyDown(editor, { key: 'Backspace' });
+  await slot.behavior.setComposerText('');
+  expect(composer.draft).toEqual({ text: `@${reference.label}\n`, mentions: [reference], attachments: draft.attachments });
+  act(() => composer.insert('Rewritten', { at: 'end' }));
+  await act(async () => composer.submit());
+  expect(slot.queryByRole('link')).toBeNull();
+  expect(composer.text).toBe('');
+});
+
+it('keeps the reply and remaining text if a selection also covered the hidden mention', async () => {
+  const { editor, composer, reply, slot } = await openComposer({ text: 'Red fox', mentions: [], attachments: [] });
+  await reply();
+  fireEvent.keyDown(editor, { key: 'Delete' });
+  await slot.behavior.setComposerText('fox');
+  expect(slot.getByRole('link').getAttribute('href')).toBe('/threads/thr_example#msg=42');
+  fireEvent.keyDown(editor, { key: 'Escape' });
+  expect(composer.text).toBe('fox');
+});
+
+it('handles a software keyboard deleting in an empty reply without a keydown', async () => {
+  const { editor, composer, reply } = await openComposer({ text: '', mentions: [], attachments: [] });
+  await reply();
+  const erase = new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward' });
+  expect(fireEvent(editor, erase)).toBe(false);
+  expect(composer.draft).toEqual({ text: '', mentions: [], attachments: [] });
+});
+
+it('Escape preserves text typed before the hidden line break in Chromium', async () => {
+  const { editor, composer, reply, slot } = await openComposer({ text: '', mentions: [], attachments: [] });
+  await reply();
+  await slot.behavior.setComposerText(composer.text.slice(0, -1) + ' ok\n');
+  fireEvent.keyDown(editor, { key: 'Escape' });
+  expect(composer.text).toBe('ok');
+});
+
+it('does not restore a quote on submit after a deletion that changed nothing', async () => {
+  const { editor, composer, reply } = await openComposer();
+  await reply();
+  fireEvent.keyDown(editor, { key: 'Delete' });
+  fireEvent.keyUp(editor, { key: 'Delete' });
+  await act(async () => composer.submit());
+  expect(composer.text).toBe('');
+});
+
+it('Escape cancels just this reply, after suggestions and IME, without losing the latest draft', async () => {
+  const { editor, slot, reply, composer } = await openComposer();
+  const other = await openComposer();
+  await other.reply();
+  await reply();
+  act(() => composer.insert('!', { at: 'end' }));
+  const menu = document.createElement('div');
+  menu.setAttribute('data-promptbox-typeahead-menu', '');
+  editor.closest('form')!.append(menu);
+  expect(fireEvent.keyDown(editor, { key: 'Escape' })).toBe(true);
+  menu.remove();
+  expect(fireEvent.keyDown(editor, { key: 'Escape', isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(editor, { key: 'Escape' })).toBe(false);
+  expect(slot.container.querySelector('a')).toBeNull();
+  expect(composer.draft).toEqual({ ...draft, text: draft.text + '!' });
+  expect(other.slot.container.querySelector('a')?.hash).toBe('#msg=42');
+  expect(fireEvent.keyDown(editor, { key: 'Escape' })).toBe(true);
 });
 
 it('keeps the target on the sent message itself, through queueing and remount, not on the next draft', async () => {

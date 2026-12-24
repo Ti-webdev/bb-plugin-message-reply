@@ -49,7 +49,14 @@ export function withReply(draft: ComposerDraftSnapshot, pluginId: string, next?:
   const previous = draftReply(draft, pluginId);
   if (!previous && !next) return draft;
   let end = previous?.to ?? 0;
-  if (previous && draft.text[end] === '\n') end++;
+  let text = draft.text;
+  if (previous && text[end] === '\n') end++;
+  else if (previous && text.endsWith('\n')) {
+    // Chromium can insert text before the hidden break. BB then adds a space
+    // between the mention and a word during serialization.
+    if (text[end] === ' ') end++;
+    text = text.slice(0, -1);
+  }
   const prefix = next ? `@${next.label}\n` : '';
   const delta = prefix.length - end;
   const mentions = next ? [next] : [];
@@ -57,5 +64,5 @@ export function withReply(draft: ComposerDraftSnapshot, pluginId: string, next?:
     if (item === previous) continue;
     mentions.push(delta ? { ...item, from: item.from + delta, to: item.to + delta } : item);
   }
-  return { text: prefix + draft.text.slice(end), mentions };
+  return { text: prefix + text.slice(end), mentions };
 }

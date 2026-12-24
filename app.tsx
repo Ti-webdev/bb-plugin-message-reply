@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef } from 'react';
 import remend from 'remend';
 import {
   definePluginApp, Markdown,
@@ -6,7 +6,7 @@ import {
   experimental_useConversationOutline as useOutline,
   experimental_usePluginId as usePluginId,
   useBbNavigate, useComposer, useSettings,
-  type ExperimentalMessageMetadataProps,
+  type ComposerMention, type ExperimentalMessageMetadataProps,
 } from '@get-bb/plugin-sdk/app';
 import { Icon } from './components/ui/icon';
 import { draftReply, icon, parseReply, replyMention, withReply, type Reply } from './reply';
@@ -37,20 +37,73 @@ function ReplyLink({ threadId, reply }: { threadId: string; reply: Reply }) {
 function ReplyBanner() {
   const composer = useComposer();
   const pluginId = usePluginId();
-  const mention = draftReply(composer.draft, pluginId);
-  if (!mention || composer.scope.kind !== 'thread') return null;
-  const reply = parseReply(composer.text);
-  const { threadId } = composer.scope;
-  if (!reply || mention.id !== `${threadId}#msg=${reply.seq}`) return null;
+  const draft = composer.draft;
+  const mention = draftReply(draft, pluginId);
+  const threadId = composer.scope.kind === 'thread' ? composer.scope.threadId : null;
+  const reply = mention && parseReply(draft.text);
+  const active = !!threadId && !!mention && !!reply && mention.id === `${threadId}#msg=${reply.seq}`;
+  const banner = useRef<HTMLDivElement>(null);
+  const deleting = useRef<ComposerMention | null>(null);
+  const cancel = useCallback(() => {
+    composer.replace(current => withReply(current, pluginId));
+    composer.focus();
+  }, [composer, pluginId]);
+
+  // A selection or Chromium's last-character deletion can take the hidden pill
+  // with it. Only the draft change caused by that deletion may restore it.
+  useLayoutEffect(() => {
+    const saved = deleting.current;
+    deleting.current = null;
+    if (!saved || mention || !threadId || saved.kind !== 'plugin' || !saved.id.startsWith(`${threadId}#msg=`)) return;
+    composer.replace(current => withReply(current, pluginId, saved));
+    if (!draft.text) composer.focus();
+  }, [draft, mention, composer, pluginId, threadId]);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const box = banner.current?.closest('[data-promptbox-shell]')?.querySelector<HTMLElement>(
+      ':scope > :is([data-follow-up-composer-anchor], [data-composer-box])',
+    );
+    if (!box) return;
+    function reset() { deleting.current = null; }
+    function handle(event: KeyboardEvent | InputEvent) {
+      reset();
+      if (event.defaultPrevented || event.isComposing) return;
+      const escape = event instanceof KeyboardEvent && event.key === 'Escape';
+      if (event instanceof KeyboardEvent) {
+        if (!escape && event.key !== 'Backspace' && event.key !== 'Delete') return;
+      } else if (!event.inputType.startsWith('delete')) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.matches('[data-promptbox-editor-content] [contenteditable="true"]')) return;
+      if (escape && target.closest('[data-promptbox]')?.querySelector('[data-promptbox-typeahead-menu]')) return;
+      const current = composer.draft;
+      const pill = draftReply(current, pluginId);
+      if (!pill) return;
+      const start = pill.to + (current.text[pill.to] === '\n' ? 1 : 0);
+      if (!escape && current.text.length > start) {
+        deleting.current = pill;
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (!(event instanceof KeyboardEvent && event.repeat)) cancel();
+    }
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    box.addEventListener('keydown', handle, options);
+    box.addEventListener('beforeinput', handle, options);
+    box.addEventListener('keyup', reset, options);
+    box.addEventListener('focusout', reset, options);
+    return () => controller.abort();
+  }, [active, composer, pluginId, cancel]);
+
+  if (!active) return null;
   return (
-    <div data-reply-draft="" className="order-last flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-card py-1 pl-3 pr-1">
+    <div ref={banner} data-reply-draft="" className="order-last flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-card py-1 pl-3 pr-1">
       <ReplyLink threadId={threadId} reply={reply} />
-      <button type="button" aria-label="Cancel reply" title="Cancel reply"
+      <button type="button" aria-label="Cancel reply" title="Cancel reply (Esc)" aria-keyshortcuts="Escape"
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:size-9"
-              onClick={() => {
-                composer.replace(current => withReply(current, pluginId));
-                composer.focus();
-              }}>
+              onClick={cancel}>
         <Icon name="X" className="size-3.5" aria-hidden />
       </button>
     </div>

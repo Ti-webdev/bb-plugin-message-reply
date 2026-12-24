@@ -9,18 +9,23 @@ Reply to a specific message in a [BB](https://getbb.app/) thread. A one-line quo
 Requires BB 0.52 or later with plugin SDK 0.6.329 or later. Install **Message Reply** from BB Community or install the tagged version directly:
 
 ```sh
-bb plugin install 'git:https://github.com/Ti-webdev/bb-plugin-message-reply.git@v0.1.0'
+bb plugin install 'git:https://github.com/Ti-webdev/bb-plugin-message-reply.git@v0.2.0'
 ```
 
 ## Use
 
 1. In a thread, hover over a completed message from you or the assistant and choose **Reply**.
-2. Type in the usual editor. Choosing **Reply** on another message replaces the quote. **Cancel reply** removes just the quote, keeping your text, mentions and attachments.
+2. Type in the usual editor. Choosing **Reply** on another message replaces the quote.
 3. Send or queue the message as usual. Click the quote in the conversation to return to the original message.
 
 ![A sent reply with a quote linking to the original message](screenshots/conversation.png)
 
 To include the message number and author, turn on **Show message number and author in quotes** in the plugin settings. It is off by default.
+
+## Editing a reply in 0.2.0
+
+- Delete the last character and the quote stays in place. Press **Backspace** or **Delete** again in the empty editor to remove it.
+- Press **Esc** in the editor or choose **Cancel reply** to remove only the quote. Your text, mentions and attachments stay in the draft. If suggestions are open, **Esc** dismisses them first.
 
 ## What gets sent
 

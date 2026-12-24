@@ -2,7 +2,9 @@ When a thread has moved on, “let’s try that” can refer to several ideas. C
 
 ## Write your reply
 
-A one-line quote appears just above the editor. Your draft and attachments stay in place. Choose another message to change the quote, or select **Cancel reply** to remove it without clearing your draft.
+A one-line quote appears just above the editor. Choose another message to change the quote. Deleting the last character keeps the quote in place so you can start over. Press **Backspace** or **Delete** again in the empty editor to remove it.
+
+Press **Esc** in the editor or select **Cancel reply** to remove the quote without losing your text, mentions or attachments. If suggestions are open, **Esc** closes them first.
 
 ## Find the original
 
