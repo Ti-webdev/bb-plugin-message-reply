@@ -7,6 +7,18 @@
   line-height: inherit;
 }
 
+/* Reveal metadata next to the clock only on rows with replies. Keep the
+   normal hover behaviour for the action buttons. */
+[data-message-action-metadata]:has([data-reply-count]) {
+  opacity: 1;
+}
+
+[data-reply-sent][data-reply-highlight] {
+  border-color: var(--primary);
+  background-color: var(--state-hover);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
 /* The native pill remains visible in queues, editors without a banner and
    clients without this plugin. Only fold it when its linked preview is present. */
 [data-promptbox-shell]:has([data-reply-draft])

@@ -21,15 +21,25 @@ export function parseReply(text: string): Reply | null {
   return { seq: Number(match[1]), author, preview: match[3] };
 }
 
+// BB collapses line breaks in the outline. Don't quote the reply markers themselves.
+function excerpt(role: 'user' | 'assistant', text: string, fallback: string) {
+  const body = role === 'user' ? text.replace(header, '')
+    : text.replace(/(^|\s)::message-reply\{seq="\d+"\}(?=\s|$)/gu, '$1');
+  const line = (body.trim() || fallback).replace(/\s+/gu, ' ');
+  return line.length > 120 ? line.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '') + '…' : line;
+}
+
+export function outlineExcerpt(item: { role: 'user' | 'assistant'; preview: string; attachmentSummary: { imageCount: number; fileCount: number } | null }) {
+  const files = item.attachmentSummary;
+  return excerpt(item.role, item.preview, files?.fileCount ? 'Attachment' : files?.imageCount ? 'Image' : 'Message without text');
+}
+
 export function replyMention(message: ThreadChatMessageReference, pluginId: string): ComposerMention {
   const seq = message.experimental_messageSeq;
   const author = message.role === 'user' ? 'You' : 'Assistant';
-  const body = message.role === 'user' ? message.text.replace(header, '') : message.text;
-  const source = body.trim() || message.experimental_attachments[0]?.name ||
+  const fallback = message.experimental_attachments[0]?.name ||
     (message.experimental_imageUrls.length ? 'Image' : 'Message without text');
-  const line = source.replace(/\s+/gu, ' ');
-  const excerpt = line.length > 120 ? line.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '') + '…' : line;
-  const preview = excerpt.replaceAll('«', '“').replaceAll('»', '”');
+  const preview = excerpt(message.role, message.text, fallback).replaceAll('«', '“').replaceAll('»', '”');
   const label = `Reply to #${seq} · ${author}: «${preview}»`;
   return {
     kind: 'plugin', pluginId, provider, icon, id: `${message.threadId}#msg=${seq}`,

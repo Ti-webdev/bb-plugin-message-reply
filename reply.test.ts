@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
-import { act, cleanup, fireEvent, within } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   createFakePluginHost, experimental_makeActionContext, experimental_scanPublicSdkOnly,
   makeMessageDispatchHookContext,
@@ -26,7 +26,10 @@ const draft: ComposerDraftSnapshot = {
   attachments: [{ type: 'localFile', path: 'notes.txt', name: 'notes.txt' }],
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 async function openComposer(initial = draft, submittingBlockedReason?: string) {
   const app = await loadPluginApp(definition, { pluginId });
@@ -69,6 +72,221 @@ async function renderHistory(preview: string, id: 'sent' | 'plain' = 'sent', set
     { id: 'plain', messageSeq: 96, role: 'user', preview: draft.text, senderThreadId: null, attachmentSummary: null },
   ] } } });
 }
+
+function row(messageSeq: number, role: 'user' | 'assistant', preview: string) {
+  return { id: `message-${messageSeq}`, messageSeq, role, preview, senderThreadId: null, attachmentSummary: null };
+}
+
+const historyRows = [
+  row(3, 'user', 'How do we deploy?'),
+  row(7, 'assistant', 'Start with **10%** of traffic.'),
+  row(12, 'user', '@Reply to #7 · Assistant: «Start with 10%» What about rollback?'),
+  row(20, 'user', 'Answer my earlier questions.'),
+  row(24, 'assistant', 'The answers'),
+  row(30, 'user', 'A later message'),
+];
+
+async function renderAssistant(targets: string[], showReplyDetails = false) {
+  const app = await loadPluginApp(definition, { pluginId });
+  const Quote = app.messageDirectives.find(d => d.id === 'message-reply')!.component;
+  const message = { id: 'message-24', threadId, turnId: 'turn', projectId: 'project' };
+  return renderSlot({ component: () => createElement('section', null,
+    targets.map(seq => createElement(Quote, {
+      key: seq, attributes: { seq }, message, source: `::message-reply{seq="${seq}"}`, openWorkspaceFile: null,
+    }))) }, {}, { pluginId, settings: { showReplyDetails }, conversationOutlines: { [threadId]: {
+      user: historyRows.filter(r => r.role === 'user'), assistant: historyRows.filter(r => r.role === 'assistant'),
+    } } });
+}
+
+it('links each answer in a single assistant message to its own earlier prompt, in answer order', async () => {
+  const slot = await renderAssistant(['12', '3']);
+  expect(slot.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual([
+    '/threads/thr_example#msg=12', '/threads/thr_example#msg=3',
+  ]);
+  expect(slot.getByRole('link', { name: 'What about rollback?' }).getAttribute('href')).toBe('/threads/thr_example#msg=12');
+  expect(slot.getByRole('link', { name: 'How do we deploy?' }).getAttribute('href')).toBe('/threads/thr_example#msg=3');
+});
+
+it('can also quote an earlier assistant message, respecting the author setting', async () => {
+  const slot = await renderAssistant(['7'], true);
+  expect(slot.getByRole('link', { name: /Reply to #7 · Assistant Start with .*10%/ }).getAttribute('href'))
+    .toBe('/threads/thr_example#msg=7');
+});
+
+it('never links to the latest prompt at answer time, itself, future, missing or forged targets', async () => {
+  const slot = await renderAssistant(['20', '24', '30', '9', '3e0', '03', '3#msg=7', '9007199254740992']);
+  expect(slot.queryAllByRole('link')).toEqual([]);
+});
+
+it('looks up exact earlier sequences in the calling thread, even when older than the recent window', async () => {
+  const rows = [
+    ...historyRows.slice(0, 3),
+    ...Array.from({ length: 50 }, (_, i) => row(20 + i, 'user', 'More')),
+    row(90, 'user', 'Can you answer my earlier rollback question?'),
+    row(91, 'assistant', 'Checking the rollback plan.'),
+  ];
+  const { bb, harness } = createFakePluginHost({ pluginId, sdk: { threads: {
+    conversationOutline: async ({ threadId: id }) => ({ maxSeq: 91, items: id === threadId ? rows : [] }),
+  } } });
+  try {
+    await activate(bb);
+    const lookup = (query?: string) => harness.behavior.callAgentTool('message_reply_history', query ? { query } : {}, { threadId });
+    expect(JSON.parse(String(await lookup('ROLLBACK')))).toEqual([
+      { seq: 12, role: 'user', preview: 'What about rollback?' },
+    ]);
+    const recent = JSON.parse(String(await lookup()));
+    expect(recent[0].seq).toBe(69);
+    expect(recent.length).toBeLessThan(50);
+    expect(recent).not.toContainEqual(expect.objectContaining({ seq: 90 }));
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it('quotes the actual assistant answer when the user replies to a multi-part answer', async () => {
+  const { slot, reply } = await openComposer();
+  await reply({ ...original, text: '::message-reply{seq="3"}\n\nRoll out in stages.\n\n::message-reply{seq="12"}\n\nKeep the old index.' });
+  expect(slot.getByRole('link', { name: 'Roll out in stages. Keep the old index.' }).getAttribute('href'))
+    .toBe('/threads/thr_example#msg=42');
+});
+
+// BB only includes the first 200 characters in the outline, not necessarily all
+// the directives. Supply the complete messages separately, as the client does.
+const longAnswer = `::message-reply{seq="12"}\n\nKeep the previous index. ${'Details. '.repeat(25)}\n\n::message-reply{seq="3"}\n\nRoll out in stages.`;
+
+function conversation(item: (typeof historyRows)[number]) {
+  const { messageSeq, id, preview: text } = item;
+  const startedAt = new Date(2020, 0, 1, 14, messageSeq).getTime();
+  const base = { id, threadId, messageSeq, kind: 'conversation' as const, text, startedAt, createdAt: startedAt,
+    sourceSeqStart: messageSeq, sourceSeqEnd: messageSeq, turnId: null, attachments: null };
+  return item.role === 'assistant'
+    ? { ...base, role: 'assistant' as const, turnRequest: null }
+    : { ...base, role: 'user' as const, initiator: 'user' as const, senderThreadId: null, mentions: [],
+      systemMessageKind: 'unlabeled' as const, systemMessageSubject: null,
+      turnRequest: { isGrouped: false, kind: 'message' as const, status: 'accepted' as const } };
+}
+
+async function counters(rows = [...historyRows.slice(0, 4), row(24, 'assistant', longAnswer)], missingSeq?: number) {
+  const app = await loadPluginApp(definition, { pluginId });
+  const Counter = app.messageMetadata.find(slot => slot.placement === 'actionRow')!.component;
+  const messages = rows.map(conversation);
+  const outline = rows.map(r => ({ ...r, preview: r.preview.replace(/\s+/g, ' ').slice(0, 200) }));
+  const slot = renderSlot({ component: () => createElement('div', { 'data-timeline-row-list': 'top-level' },
+    messages.map(message => createElement('div', { 'data-timeline-row-id': message.id, key: message.id },
+      createElement(Counter, { message })))) }, {}, { pluginId,
+    conversationOutlines: { [threadId]: {
+      user: outline.filter(r => r.role === 'user'), assistant: outline.filter(r => r.role === 'assistant'),
+    } },
+    sdk: { threads: { message: async ({ seq, before = 0, after = 0, threadId: requested }) => {
+      const i = messages.findIndex(m => m.messageSeq === seq && m.threadId === requested);
+      if (i < 0 || seq === missingSeq) throw Object.assign(Error('Message not found'), { code: 'message_not_found' });
+      return { message: messages[i], before: messages.slice(Math.max(0, i - before), i), after: messages.slice(i + 1, i + after + 1) };
+    } } },
+  });
+  const at = (seq: number) => within(slot.container.querySelector<HTMLElement>(`[data-timeline-row-id="message-${seq}"]`)!);
+  return { at, slot };
+}
+
+it('leaves ordinary messages alone, but links both user and assistant originals to their single reply', async () => {
+  const { at, slot } = await counters();
+  const href = async (seq: number) => (await at(seq).findByRole('link', { name: '1 reply' })).getAttribute('href');
+  expect(await href(3)).toBe('/threads/thr_example#msg=24');
+  expect(await href(12)).toBe('/threads/thr_example#msg=24');
+  expect(await href(7)).toBe('/threads/thr_example#msg=12');
+  expect(at(20).queryByText(/repl/i)).toBeNull();
+  expect(at(24).queryByText(/repl/i)).toBeNull();
+  expect(slot.inspection.sdkCalls).toHaveLength(1);
+});
+
+it('lists direct replies in time order with each author, timestamp and relevant excerpt, without navigating on open', async () => {
+  // Radix measures the popover in a browser; jsdom has no layout engine.
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const { at } = await counters([...historyRows.slice(0, 4), row(24, 'assistant', longAnswer),
+    row(30, 'user', '@Ответ на #3 · Вы: «How do we deploy?» I can deploy now. ![Plan](https://example.org/plan.png)'),
+    row(32, 'user', '@Reply to #30 · You: «I can deploy now.» Nested reply')]);
+  const toggle = await at(3).findByRole('button', { name: '2 replies' });
+  expect(toggle.hasAttribute('href')).toBe(false);
+  const page = within(document.body);
+  expect(page.queryByRole('dialog')).toBeNull();
+  fireEvent.click(toggle);
+  const list = within(await page.findByRole('dialog', { name: '2 replies' }));
+  const links = list.getAllByRole('link');
+  expect(links.map(link => link.getAttribute('href'))).toEqual(['/threads/thr_example#msg=24', '/threads/thr_example#msg=30']);
+  expect(list.getByRole('link', { name: /Assistant.*Roll out in stages\./ })).toBe(links[0]);
+  expect(list.getByRole('link', { name: /You.*I can deploy now\./ })).toBe(links[1]);
+  // As in the quote itself, do not fetch an image from the excerpt.
+  expect(list.queryByText(/!\[Plan\]/)).toBeNull();
+  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  for (const [index, minute] of [24, 30].entries()) {
+    const sent = new Date(2020, 0, 1, 14, minute);
+    const time = links[index].parentElement?.querySelector('time');
+    expect(time?.dateTime).toBe(sent.toISOString());
+    expect(time?.textContent).toBe(`${day.format(sent)}, ${clock.format(sent)}`);
+  }
+  expect(list.queryByText(/How do we deploy\?/)).toBeNull();
+  expect(at(30).getByRole('link', { name: '1 reply' }).getAttribute('href')).toBe('/threads/thr_example#msg=32');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
+  fireEvent.click(toggle);
+  const reopened = await page.findByRole('dialog');
+  const selection = within(reopened).getAllByRole('link')[1];
+  document.addEventListener('click', e => e.preventDefault(), { once: true });
+  fireEvent.click(selection);
+  await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
+});
+
+it('counts one message per original, ignoring code samples, the current prompt, and future references', async () => {
+  const { at } = await counters([row(1, 'user', 'First'), row(2, 'user', 'Second'), row(3, 'user', 'Latest'),
+    row(4, 'assistant', '```md\n::message-reply{seq="1"}\n```\n\n::message-reply{seq="3"}\n\n::message-reply{seq="2"}\n\nYes\n\n::message-reply{seq="2"}\n\nAlso yes'),
+    row(5, 'user', '@Reply to #6 · You: «Invalid» Not a reply'), row(6, 'user', 'Future')]);
+  expect((await at(2).findByRole('link', { name: '1 reply' })).getAttribute('href')).toBe('/threads/thr_example#msg=4');
+  for (const seq of [1, 3, 4, 5, 6]) expect(at(seq).queryByText(/repl/i)).toBeNull();
+});
+
+it('still finds a reply past the outline cutoff if another candidate was removed', async () => {
+  const { at } = await counters([row(1, 'user', 'First'), row(2, 'user', 'Second'),
+    row(3, 'user', '@Reply to #2 · You: «Second» Deleted during loading'),
+    row(4, 'assistant', `${'Intro. '.repeat(40)}\n\n::message-reply{seq="1"}\n\nAn older detail.`)], 3);
+  expect((await at(1).findByRole('link', { name: '1 reply' })).getAttribute('href')).toBe('/threads/thr_example#msg=4');
+  expect(at(2).queryByRole('link')).toBeNull();
+});
+
+it('includes distant replies even when the next quote is outside both the history window and the preview', async () => {
+  const { at } = await counters([
+    row(1, 'user', 'First'), row(2, 'user', '@Reply to #1 · You: «First» A follow-up'),
+    ...Array.from({ length: 42 }, (_, i) => row(3 + i, 'user', 'Another question')),
+    row(45, 'assistant', `${'Intro. '.repeat(500)}\n\n::message-reply{seq="1"}\n\nAnother answer.`),
+  ]);
+  expect((await at(1).findByRole('button', { name: '2 replies' })).getAttribute('aria-expanded')).toBe('false');
+});
+
+it('after BB reveals a long answer, scrolls to and highlights only the section for the chosen original', async () => {
+  const { slot, at } = await counters();
+  const link = await at(3).findByRole('link', { name: '1 reply' });
+  const quotes = await renderAssistant(['12', '3']);
+  const answer = slot.container.querySelector<HTMLElement>('[data-timeline-row-id="message-24"]')!;
+  answer.append(quotes.container);
+  const [first, second] = Array.from(quotes.container.querySelectorAll<HTMLElement>('[data-reply-sent]'));
+  first.scrollIntoView = vi.fn();
+  second.scrollIntoView = vi.fn();
+  document.addEventListener('click', event => event.preventDefault(), { once: true });
+  fireEvent.click(link);
+  answer.classList.add('bb-search-flash');
+  await waitFor(() => expect(second.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' })));
+  expect(first.scrollIntoView).not.toHaveBeenCalled();
+  expect(second.hasAttribute('data-reply-highlight')).toBe(true);
+  expect(first.hasAttribute('data-reply-highlight')).toBe(false);
+  expect(within(second).getByRole('link').getAttribute('href')).toBe('/threads/thr_example#msg=3');
+
+  // Jump to another section of the same answer before the first flash fades.
+  document.addEventListener('click', event => event.preventDefault(), { once: true });
+  fireEvent.click(at(12).getByRole('link', { name: '1 reply' }));
+  answer.classList.remove('bb-search-flash');
+  answer.classList.add('bb-search-flash');
+  await waitFor(() => expect(first.hasAttribute('data-reply-highlight')).toBe(true));
+  expect(second.hasAttribute('data-reply-highlight')).toBe(false);
+});
 
 it('offers inline replies on user and assistant messages, replacing the target without stacking', async () => {
   const { slot, reply, composer } = await openComposer();
@@ -377,7 +595,7 @@ it('skips a reference pointing to the message itself or a later message', async 
 
 it('can be installed independently of the bb checkout', () => {
   const scan = experimental_scanPublicSdkOnly(import.meta.dirname, {
-    allow: [/^react$/, /^remend$/, /^@testing-library\/react$/, /^vitest\/config$/],
+    allow: [/^react$/, /^remend$/, /^@radix-ui\/react-popover$/, /^@testing-library\/react$/, /^vitest\/config$/],
   });
   expect(scan.violations).toEqual([]);
   expect(scan.privateDependencies).toEqual([]);

@@ -1,30 +1,28 @@
 import { useCallback, useId, useLayoutEffect, useRef } from 'react';
-import remend from 'remend';
 import {
-  definePluginApp, Markdown,
+  definePluginApp,
   experimental_MESSAGE_ACTION_GROUPS as groups,
   experimental_useConversationOutline as useOutline,
   experimental_usePluginId as usePluginId,
   useBbNavigate, useComposer, useSettings,
-  type ComposerMention, type ExperimentalMessageMetadataProps,
+  type ComposerMention, type ExperimentalMessageMetadataProps, type PluginMessageDirectiveProps,
 } from '@get-bb/plugin-sdk/app';
 import { Icon } from './components/ui/icon';
-import { draftReply, icon, parseReply, replyMention, withReply, type Reply } from './reply';
+import { ReplyCount } from './reply-count';
+import { ReplyMarkdown } from './reply-markdown';
+import { draftReply, icon, outlineExcerpt, parseReply, replyMention, withReply, type Reply } from './reply';
 import './app.css';
 
 function ReplyLink({ threadId, reply }: { threadId: string; reply: Reply }) {
   const navigate = useBbNavigate();
   const showDetails = useSettings().values?.showReplyDetails === true;
   const previewId = useId();
-  // The stored excerpt can end inside emphasis, code or a link. Only repair the display copy.
-  const preview = reply.preview.endsWith('…') ? remend(reply.preview, { linkMode: 'text-only' }) : reply.preview;
   return (
     <div className="relative flex min-w-0 items-center gap-2 py-1 text-xs text-muted-foreground hover:text-foreground">
       <Icon name={icon} className="size-3.5 shrink-0" aria-hidden />
       <div id={previewId} className="truncate" dir="auto" inert>
         {showDetails && `Reply to #${reply.seq} · ${reply.author} `}
-        <Markdown className="reply-markdown inline text-xs leading-4 text-inherit"
-                  content={preview.replaceAll('![', '[').replaceAll('<', '&lt;')} />
+        <ReplyMarkdown text={reply.preview} />
       </div>
       {/* Markdown can contain links. Keep a single navigation target over the whole preview. */}
       <a href={navigate.experimental_threadHref(threadId, { messageSeq: reply.seq })}
@@ -115,14 +113,37 @@ function SentReply({ message }: ExperimentalMessageMetadataProps) {
   const row = items.find(item => item.id === message.id);
   const reply = row && parseReply(row.preview);
   if (!reply || reply.seq >= message.messageSeq) return null;
+  return <ReplyQuote threadId={message.threadId} messageSeq={message.messageSeq} reply={reply} />;
+}
+
+function AssistantReply({ attributes, message }: PluginMessageDirectiveProps) {
+  const { threadId } = message;
+  const { items: prompts } = useOutline(threadId, 'user');
+  const { items: answers } = useOutline(threadId, 'assistant');
+  if (!/^[1-9]\d{0,15}$/.test(attributes.seq)) return null;
+  const seq = Number(attributes.seq);
+  if (!Number.isSafeInteger(seq)) return null;
+  // Check the prompt at the time of this answer, not the end of today's history.
+  const answer = answers.find(item => item.id === message.id);
+  if (!answer || !prompts.some(item => item.messageSeq > seq && item.messageSeq < answer.messageSeq)) return null;
+  const target = prompts.find(item => item.messageSeq === seq) ?? answers.find(item => item.messageSeq === seq);
+  if (!target) return null;
+  return <ReplyQuote threadId={threadId} messageSeq={answer.messageSeq} reply={{
+    seq, author: target.role === 'user' ? 'You' : 'Assistant', preview: outlineExcerpt(target),
+  }} />;
+}
+
+function ReplyQuote({ threadId, messageSeq, reply }: { threadId: string; messageSeq: number; reply: Reply }) {
   return (
-    <div data-reply-sent="" className="min-w-0 max-w-[70%] border-l-2 border-border pl-2 max-sm:max-w-full">
-      <ReplyLink threadId={message.threadId} reply={reply} />
+    <div data-reply-sent="" data-reply-message={messageSeq} data-reply-for={reply.seq}
+         className="min-w-0 max-w-[70%] border-l-2 border-border pl-2 max-sm:max-w-full">
+      <ReplyLink threadId={threadId} reply={reply} />
     </div>
   );
 }
 
 export default definePluginApp(app => {
+  app.slots.messageDirective({ id: 'message-reply', component: AssistantReply });
   app.slots.messageAction({
     id: 'reply', title: 'Reply', icon,
     experimental_group: groups.compose,
@@ -148,5 +169,8 @@ export default definePluginApp(app => {
     id: 'reply', placement: 'above',
     component: ({ message }) => message.role === 'user' && message.initiator === 'user' && message.messageSeq > 0
       ? <SentReply message={message} /> : null,
+  });
+  app.slots.experimental_messageMetadata({
+    id: 'reply-count', placement: 'actionRow', component: ReplyCount,
   });
 });
