@@ -9,6 +9,7 @@ import {
 } from '@get-bb/plugin-sdk/app';
 import { Icon } from './components/ui/icon';
 import { ReplyCount } from './reply-count';
+import { ReplyDrag, useReplyDrop } from './reply-drag';
 import { ReplyMarkdown } from './reply-markdown';
 import { draftReply, icon, outlineExcerpt, parseReply, replyMention, withReply, type Reply } from './reply';
 import './app.css';
@@ -37,10 +38,11 @@ function ReplyBanner() {
   const pluginId = usePluginId();
   const draft = composer.draft;
   const mention = draftReply(draft, pluginId);
-  const threadId = composer.scope.kind === 'thread' ? composer.scope.threadId : null;
+  const threadId = 'threadId' in composer.scope ? composer.scope.threadId : null;
   const reply = mention && parseReply(draft.text);
   const active = !!threadId && !!mention && !!reply && mention.id === `${threadId}#msg=${reply.seq}`;
   const banner = useRef<HTMLDivElement>(null);
+  const dropAnchor = useReplyDrop(composer, threadId, pluginId);
   const deleting = useRef<ComposerMention | null>(null);
   const cancel = useCallback(() => {
     composer.replace(current => withReply(current, pluginId));
@@ -95,17 +97,17 @@ function ReplyBanner() {
     return () => controller.abort();
   }, [active, composer, pluginId, cancel]);
 
-  if (!active) return null;
-  return (
-    <div ref={banner} data-reply-draft="" className="order-last flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-card py-1 pl-3 pr-1">
+  return <>
+    <span hidden ref={dropAnchor} />
+    {active && <div ref={banner} data-reply-draft="" className="order-last flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-card py-1 pl-3 pr-1">
       <ReplyLink threadId={threadId} reply={reply} />
       <button type="button" aria-label="Cancel reply" title="Cancel reply (Esc)" aria-keyshortcuts="Escape"
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:size-9"
               onClick={cancel}>
         <Icon name="X" className="size-3.5" aria-hidden />
       </button>
-    </div>
-  );
+    </div>}
+  </>;
 }
 
 function SentReply({ message }: ExperimentalMessageMetadataProps) {
@@ -150,7 +152,7 @@ export default definePluginApp(app => {
     experimental_placement: 'inline',
     experimental_useData: () => usePluginId(),
     experimental_item({ composer, message, data: pluginId }) {
-      if (composer?.scope.kind !== 'thread' || composer.scope.threadId !== message.threadId) return null;
+      if (!composer || !('threadId' in composer.scope) || composer.scope.threadId !== message.threadId) return null;
       return {
         label: 'Reply', disabled: !message.experimental_settled,
         run() {
@@ -162,7 +164,7 @@ export default definePluginApp(app => {
     },
   });
   app.composer.customize({
-    id: 'reply', scopes: ['thread'],
+    id: 'reply', scopes: ['thread', 'queued-message'],
     banners: [{ id: 'source', chrome: 'bare', component: ReplyBanner }],
   });
   app.slots.experimental_messageMetadata({
@@ -171,6 +173,6 @@ export default definePluginApp(app => {
       ? <SentReply message={message} /> : null,
   });
   app.slots.experimental_messageMetadata({
-    id: 'reply-count', placement: 'actionRow', component: ReplyCount,
+    id: 'reply-count', placement: 'actionRow', component: props => <><ReplyDrag {...props} /><ReplyCount {...props} /></>,
   });
 });

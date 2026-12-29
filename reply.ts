@@ -3,6 +3,13 @@ import type { ComposerDraftSnapshot, ComposerMention, ThreadChatMessageReference
 export const provider = 'reply';
 export const icon = 'ArrowTurnBackward';
 
+export function inlineSequence(owner: string, itemId: string, threadId: string, pluginId: string) {
+  const prefix = `${provider}:inline:${threadId}#msg=`;
+  if (owner !== pluginId || !itemId.startsWith(prefix)) return null;
+  const seq = Number(itemId.slice(prefix.length));
+  return Number.isSafeInteger(seq) && seq > 0 && itemId === prefix + seq ? seq : null;
+}
+
 // BB's outline retains the first 200 characters, with line breaks collapsed.
 // Keep the entire reference in that prefix so history needs no per-message fetch.
 // Pre-release drafts and messages used Russian labels. Read both formats.
@@ -50,7 +57,7 @@ export function replyMention(message: ThreadChatMessageReference, pluginId: stri
 export function draftReply(draft: ComposerDraftSnapshot, pluginId: string) {
   const first = draft.mentions[0];
   return first?.kind === 'plugin' && first.from === 0 && first.pluginId === pluginId &&
-    first.provider === provider ? first : null;
+    first.provider === provider && !first.id.startsWith('inline:') ? first : null;
 }
 
 // Replace only our leading pill and its separator. The editor owns all other

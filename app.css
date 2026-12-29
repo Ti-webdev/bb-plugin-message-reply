@@ -13,7 +13,16 @@
   opacity: 1;
 }
 
-[data-reply-sent][data-reply-highlight] {
+/* Older inline quotes already contain an arrow in their saved label. */
+[data-prompt-mention-resource*="reply:inline:"][data-prompt-mention-serialized-text^="@↩ "] > :first-child:not(.truncate) {
+  display: none;
+}
+[data-prompt-mention][data-reply-for] {
+  cursor: pointer;
+  &:hover { text-decoration: underline; }
+}
+
+[data-reply-for][data-reply-highlight] {
   border-color: var(--primary);
   background-color: var(--state-hover);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;

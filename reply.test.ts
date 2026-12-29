@@ -40,12 +40,13 @@ async function openComposer(initial = draft, submittingBlockedReason?: string) {
   const slot = renderSlot({ component() {
     composer = useComposer();
     data = registration?.experimental_useData?.({ threadId });
-    return createElement('div', { 'data-promptbox-shell': '' },
-      Banner && createElement(Banner),
-      createElement('div', { 'data-composer-box': '' },
-        createElement('form', { 'data-promptbox': '' },
-          createElement('div', { 'data-promptbox-editor-content': '' },
-            createElement('div', { contentEditable: true, role: 'textbox' })))));
+    return createElement('div', { 'data-thread-window': '' },
+      createElement('div', { 'data-promptbox-shell': '' },
+        Banner && createElement(Banner),
+        createElement('div', { 'data-composer-box': '' },
+          createElement('form', { 'data-promptbox': '' },
+            createElement('div', { 'data-promptbox-editor-content': '' },
+              createElement('div', { contentEditable: true, role: 'textbox' }))))));
   } }, {}, { pluginId, context: { threadId, projectId: 'p' }, composer: { ...initial, submittingBlockedReason } });
 
   function action(message = original, target: PluginComposerApi | null = composer) {
@@ -166,10 +167,12 @@ function conversation(item: (typeof historyRows)[number]) {
       turnRequest: { isGrouped: false, kind: 'message' as const, status: 'accepted' as const } };
 }
 
-async function counters(rows = [...historyRows.slice(0, 4), row(24, 'assistant', longAnswer)], missingSeq?: number) {
+async function counters(rows = [...historyRows.slice(0, 4), row(24, 'assistant', longAnswer)], missingSeq?: number,
+  mentions: { start: number; end: number; resource: { kind: 'plugin'; pluginId: string; itemId: string; label: string } }[] = []) {
   const app = await loadPluginApp(definition, { pluginId });
   const Counter = app.messageMetadata.find(slot => slot.placement === 'actionRow')!.component;
   const messages = rows.map(conversation);
+  if (mentions.length) Object.assign(messages.at(-1)!, { mentions });
   const outline = rows.map(r => ({ ...r, preview: r.preview.replace(/\s+/g, ' ').slice(0, 200) }));
   const slot = renderSlot({ component: () => createElement('div', { 'data-timeline-row-list': 'top-level' },
     messages.map(message => createElement('div', { 'data-timeline-row-id': message.id, key: message.id },
@@ -286,6 +289,86 @@ it('after BB reveals a long answer, scrolls to and highlights only the section f
   answer.classList.add('bb-search-flash');
   await waitFor(() => expect(first.hasAttribute('data-reply-highlight')).toBe(true));
   expect(second.hasAttribute('data-reply-highlight')).toBe(false);
+});
+
+async function startReplyDrag() {
+  const app = await loadPluginApp(definition, { pluginId });
+  const Actions = app.messageMetadata.find(s => s.placement === 'actionRow')!.component;
+  const message = conversation(historyRows[1]);
+  const source = renderSlot({ component: () => createElement('div', { 'data-timeline-row-id': message.id },
+    createElement('div', { 'data-message-action-metadata': '' }, createElement(Actions, { message })),
+    createElement('div', {}, createElement('button', { 'aria-label': 'Reply' }))) }, {}, {
+    pluginId, conversationOutlines: { [threadId]: { assistant: [historyRows[1]] } },
+  });
+  const button = within(source.container).getByRole('button');
+  const dataTransfer = { setData: vi.fn(), types: [] as string[] };
+  dataTransfer.setData.mockImplementation((type: string) => dataTransfer.types.push(type));
+  expect(button.draggable).toBe(true);
+  fireEvent.dragStart(button, { dataTransfer });
+  return (target: HTMLElement, type = 'drop') => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 135, clientY: 48 });
+    return fireEvent(target, Object.assign(event, { dataTransfer }));
+  };
+}
+
+it.each(['text', 'blank padding'])('drops an inline quote on %s without replacing the old selection', async area => {
+  const { editor, composer, slot, reply } = await openComposer({ ...draft, text: '', mentions: [] });
+  const select = vi.fn(() => true);
+  const posAtCoords = vi.fn(() => area === 'text' ? { pos: 1 } : null);
+  const scroll = editor.closest('form')!;
+  scroll.setAttribute('data-promptbox-editor-scroll', '');
+  Object.assign(editor, { editor: { state: { doc: { content: { size: 2 } } }, view: { posAtCoords }, commands: { setTextSelection: select } } });
+  const drop = await startReplyDrag();
+  drop(area === 'text' ? editor : scroll);
+  expect(posAtCoords).toHaveBeenCalledWith({ left: 135, top: 48 });
+  expect(select).toHaveBeenCalledWith(1);
+  expect(composer.draft.mentions[0]).toMatchObject({ kind: 'plugin', id: 'inline:thr_example#msg=7', from: 0 });
+  expect(composer.draft.mentions[0]).toMatchObject({ icon: 'ArrowTurnBackward', label: 'Start with 10% of traffic.' });
+  expect(composer.text).not.toContain('**');
+  expect(slot.container.querySelector('[data-reply-draft]')).toBeNull();
+  const dropped = composer.draft;
+  await reply();
+  fireEvent.keyDown(editor, { key: 'Escape' });
+  expect(composer.draft).toEqual(dropped);
+});
+
+it.each(['text', 'blank padding'])('inserts into the sent-message edit at %s, not the main draft', async area => {
+  const { editor, composer } = await openComposer();
+  // BB portals this shell into the timeline, without composer banner slots.
+  const host = document.createElement('div');
+  host.setAttribute('data-sent-message-inline-editor-host', '');
+  host.innerHTML = '<div data-promptbox-shell><div data-promptbox-editor-scroll><div contenteditable="true">Left Right</div></div></div>';
+  editor.closest('[data-thread-window]')!.prepend(host);
+  const edit = host.querySelector<HTMLElement>('[contenteditable]')!;
+  const insertContentAt = vi.fn(() => true);
+  const focus = vi.fn();
+  Object.assign(edit, { editor: {
+    state: { doc: { content: { size: 12 } } },
+    view: { posAtCoords: () => area === 'text' ? { pos: 6 } : null, coordsAtPos: () => ({ left: 135, top: 48, bottom: 68 }), focus },
+    commands: { insertContentAt },
+  } });
+  const drop = await startReplyDrag();
+  const target = area === 'text' ? edit : edit.parentElement!;
+  expect(drop(target, 'dragover')).toBe(false);
+  expect(insertContentAt).not.toHaveBeenCalled();
+  drop(target);
+  expect(insertContentAt).toHaveBeenCalledExactlyOnceWith(area === 'text' ? 6 : 11, {
+    type: 'mention', attrs: {
+      serializedText: '@Start with 10% of traffic.',
+      mention: { kind: 'plugin', pluginId, provider: 'reply', icon: 'ArrowTurnBackward', id: 'inline:thr_example#msg=7', label: 'Start with 10% of traffic.' },
+    },
+  });
+  expect(focus).toHaveBeenCalledOnce();
+  expect(composer.draft).toEqual(draft);
+});
+
+it('counts inline targets beyond the outline but ignores unlinked text', async () => {
+  const text = 'x'.repeat(250) + ' @Excerpt';
+  const { at } = await counters([...historyRows.slice(0, 2), row(14, 'user', text)], undefined, [
+    { start: 251, end: text.length, resource: { kind: 'plugin', pluginId, itemId: 'reply:inline:thr_example#msg=7', label: 'Excerpt' } },
+  ]);
+  expect((await at(7).findByRole('link')).getAttribute('href')).toBe('/threads/thr_example#msg=14');
+  expect(at(3).queryByRole('link')).toBeNull();
 });
 
 it('offers inline replies on user and assistant messages, replacing the target without stacking', async () => {
@@ -451,6 +534,7 @@ it('supplies the exact source reference to the agent without copying the whole p
     const { context } = await provider.resolve(pill.id);
     expect(context).toContain('@thread:thr_example#msg=42');
     expect(context).not.toContain('A'.repeat(5000));
+    expect((await provider.resolve(`inline:${pill.id}`)).context).toContain('@thread:thr_example#msg=42');
     await expect(async () => provider.resolve('invalid#msg=-1\nmore text')).rejects.toThrow();
   } finally {
     await harness.lifecycle.dispose();
@@ -479,11 +563,17 @@ it('quotes the actual answer, not the previous reply header, when replying to a 
   expect(link.getAttribute('href')).toBe('/threads/thr_example#msg=63');
 });
 
-it('does not enable unstable message links or touch a queued message editor', async () => {
-  const { action, slot } = await openComposer();
-  expect(action({ ...original, experimental_settled: false })?.disabled).toBe(true);
+it('allows dragging a settled reply into a queued edit in the same thread only', async () => {
+  const { action, slot, editor, composer } = await openComposer({ ...draft, text: '', mentions: [] });
   await slot.behavior.setComposerScope({ kind: 'queued-message', threadId, queuedMessageId: 'q1', projectId: 'p', environmentId: null });
-  expect(action()).toBeNull();
+  expect(action({ ...original, experimental_settled: false })?.disabled).toBe(true);
+  expect(action({ ...original, threadId: 'thr_elsewhere' })).toBeNull();
+  expect(action()?.label).toBe('Reply');
+  Object.assign(editor, { editor: { view: { posAtCoords: () => ({ pos: 1 }) }, commands: { setTextSelection: () => true } } });
+  const drop = await startReplyDrag();
+  drop(editor);
+  expect(composer.draft.mentions[0]).toMatchObject({ kind: 'plugin', id: 'inline:thr_example#msg=7' });
+  expect(composer.draft.attachments).toEqual(draft.attachments);
 });
 
 it('targets the invoking pane even with another composer open for the same thread', async () => {

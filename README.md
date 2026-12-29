@@ -1,6 +1,6 @@
 # Message Reply
 
-Reply to a specific message in a [BB](https://getbb.app/) thread. A one-line quote stays just above the editor while you type. After you send, the quote links back to the original. **New in 0.3.0:** assistants can quote earlier messages, and you can follow the reply count in the other direction.
+Reply to a specific message in a [BB](https://getbb.app/) thread. Click **Reply** to quote one message above the editor, or drag **Reply** into the text to quote several messages. After you send, each quote links back to its original.
 
 ![Reply to an earlier message without losing your draft](screenshots/composer.png)
 
@@ -9,7 +9,7 @@ Reply to a specific message in a [BB](https://getbb.app/) thread. A one-line quo
 Requires BB 0.52 or later with plugin SDK 0.6.329 or later. Install **Message Reply** from BB Community or install the tagged version directly:
 
 ```sh
-bb plugin install 'git:https://github.com/Ti-webdev/bb-plugin-message-reply.git@v0.3.0'
+bb plugin install 'git:https://github.com/Ti-webdev/bb-plugin-message-reply.git@v0.4.0'
 ```
 
 ## Use
@@ -18,12 +18,20 @@ bb plugin install 'git:https://github.com/Ti-webdev/bb-plugin-message-reply.git@
 2. Type in the usual editor. Choosing **Reply** on another message replaces the quote.
 3. Send or queue the message as usual. Click the quote in the conversation to return to the original message.
 
-To include the message number and author, turn on **Show message number and author in quotes** in the plugin settings. It is off by default.
+Turn on **Show message number and author in quotes** to include these details. It is off by default. Inline quotes keep the label they had when you inserted them.
 
-## Editing a reply
+## Inline quotes
+
+On desktop, drag the **Reply** button from an earlier message in the same thread into the standard BB editor. Drop it between words or paragraphs, or on the empty padding to append it. Repeat to insert more quotes. This also works when editing your sent or queued messages without changing the draft in the main editor.
+
+![Two inline quotes in a message being edited](screenshots/inline.png)
+
+Inline quotes use plain text. Delete them like other mentions. Dragging requires a visible **Reply** button, not a menu item. When editing a sent message, quote only earlier messages: BB can remove later messages when you save the edit.
+
+## Cancel a reply above the editor
 
 - Delete the last character and the quote stays in place. Press **Backspace** or **Delete** again in the empty editor to remove it.
-- Press **Esc** in the editor or choose **Cancel reply** to remove only the quote. Your text, mentions and attachments stay in the draft. If suggestions are open, **Esc** dismisses them first.
+- Press **Esc** in the editor or choose **Cancel reply** to remove only the quote above the editor. Your text, inline quotes, mentions and attachments stay in the draft. If suggestions are open, **Esc** dismisses them first.
 
 ## Assistant replies
 

@@ -6,9 +6,13 @@ A one-line quote appears just above the editor. Choose another message to change
 
 Press **Esc** in the editor or select **Cancel reply** to remove the quote without losing your text, mentions or attachments. If suggestions are open, **Esc** closes them first.
 
+## Quote several messages
+
+On desktop, drag the **Reply** button into the standard BB editor. Drop it where you want the quote, or on empty padding to append it. Repeat for each earlier message in the same thread. You can also [insert quotes while editing](https://github.com/Ti-webdev/bb-plugin-message-reply/blob/v0.4.0/screenshots/inline.png) your sent or queued messages. Dragging requires a visible button, not a menu item.
+
 ## Find the original
 
-Send or queue your reply as usual. In the conversation, click the quote above your reply to jump back to the original message. Quotes show the excerpt by default. Turn on **Show message number and author in quotes** in the plugin settings for more detail.
+Send or queue your reply as usual. Click a quote to jump back to the original. Turn on **Show message number and author in quotes** in the plugin settings for more detail. Inline quotes keep their original plain-text labels.
 
 ## When the assistant replies
 

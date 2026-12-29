@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
-  experimental_useConversationOutline as useOutline, useSdk,
+  experimental_useConversationOutline as useOutline, experimental_usePluginId as usePluginId, useSdk,
   type ExperimentalConversationOutlineItem as Item, type PluginBrowserBbSdk,
 } from '@get-bb/plugin-sdk/app';
-import { outlineExcerpt, parseReply, type Reply } from './reply';
+import { inlineSequence, outlineExcerpt, parseReply, type Reply } from './reply';
 
 export interface IncomingReply extends Reply {
   time: number;
@@ -56,7 +56,7 @@ class ThreadReplies {
   timer?: number;
   revision = 0;
 
-  async update(sdk: PluginBrowserBbSdk, threadId: string, prompts: readonly Item[], answers: readonly Item[]) {
+  async update(sdk: PluginBrowserBbSdk, threadId: string, pluginId: string, prompts: readonly Item[], answers: readonly Item[]) {
     const revision = ++this.revision;
     const items = [...prompts, ...answers].filter(item => item.messageSeq > 0).sort((a, b) => a.messageSeq - b.messageSeq);
     const bySeq = new Map(items.map(item => [item.messageSeq, item]));
@@ -69,8 +69,9 @@ class ThreadReplies {
     // a space and avoids cutting through a surrogate pair.
     for (const item of items) {
       if (this.cache.has(item.messageSeq)) continue;
-      if (item.role === 'user' ? !item.senderThreadId && parseReply(item.preview)
-        : item.preview.includes('::message-reply{') || item.preview.length >= 198) missing.add(item.messageSeq);
+      if (item.senderThreadId) continue;
+      if (item.preview.length >= 198 || (item.role === 'user' ? item.preview.includes('@')
+        : item.preview.includes('::message-reply{'))) missing.add(item.messageSeq);
     }
     const { signal } = this.controller;
     // Anchor on the candidate itself: a newer, streaming row can change seq
@@ -87,6 +88,15 @@ class ThreadReplies {
         const item = bySeq.get(row.messageSeq);
         if (!item || row.threadId !== threadId || row.id !== item.id || !missing.delete(row.messageSeq)) continue;
         const parts = row.role === 'user' && row.initiator !== 'user' ? new Map<number, IncomingReply>() : sections(item, row.text, row.startedAt);
+        if (row.role === 'user' && row.initiator === 'user') {
+          for (const { resource, end } of row.mentions) {
+            if (resource.kind !== 'plugin') continue;
+            const target = inlineSequence(resource.pluginId, resource.itemId, threadId, pluginId);
+            if (!target || parts.has(target)) continue;
+            const preview = outlineExcerpt({ ...item, preview: row.text.slice(end).trim() || row.text });
+            parts.set(target, { seq: row.messageSeq, time: row.startedAt, author: 'You', preview });
+          }
+        }
         this.cache.set(row.messageSeq, { item, parts });
       }
     }
@@ -113,6 +123,7 @@ const active = new WeakMap<PluginBrowserBbSdk, Map<string, ThreadReplies>>();
 
 export function useReplies(threadId: string, seq: number) {
   const sdk = useSdk();
+  const pluginId = usePluginId();
   const { items: prompts } = useOutline(threadId, 'user');
   const { items: answers } = useOutline(threadId, 'assistant');
   const [index, setIndex] = useState<Replies>();
@@ -140,10 +151,10 @@ export function useReplies(threadId: string, seq: number) {
     if (store.timer !== undefined) return;
     store.timer = window.setTimeout(() => {
       store.timer = undefined;
-      void store.update(sdk, threadId, store.prompts, store.answers).catch(error => {
+      void store.update(sdk, threadId, pluginId, store.prompts, store.answers).catch(error => {
         if (!store.controller.signal.aborted) console.error('Message Reply: cannot read replies', error);
       });
     }, 250);
-  }, [sdk, threadId, prompts, answers]);
+  }, [sdk, threadId, pluginId, prompts, answers]);
   return index?.get(seq);
 }

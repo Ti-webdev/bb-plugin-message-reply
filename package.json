@@ -1,12 +1,13 @@
 {
   "name": "bb-plugin-message-reply",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
     "chat",
     "quotes",
     "composer",
+    "drag-and-drop",
     "markdown",
     "message-links",
     "assistant",
@@ -23,7 +24,7 @@
   },
   "bb": {
     "name": "Message Reply",
-    "description": "Quote an earlier message and jump between the original and replies from you or your assistant.",
+    "description": "Drag quotes into your message, then jump between each original and replies from you or your assistant.",
     "branding": {
       "icon": "ArrowTurnBackward"
     },
@@ -34,6 +35,7 @@
     "category": "thread-content",
     "screenshots": [
       "./screenshots/composer.png",
+      "./screenshots/inline.png",
       "./screenshots/conversation.png",
       "./screenshots/replies.png"
     ]
